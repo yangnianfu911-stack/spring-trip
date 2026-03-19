@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>春秋游线路调研 - 实时统计</title>
+    <script src="https://cdn.jsdelivr.net/npm/leancloud-storage@4.12.0/dist/av-min.js"></script>
+    <style>
+        :root { --primary: #007aff; --success: #34c759; --bg: #f5f5f7; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); display: flex; justify-content: center; padding: 20px; }
+        .container { width: 100%; max-width: 450px; background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); }
+        h2 { text-align: center; font-weight: 600; margin-bottom: 30px; color: #1d1d1f; }
+        
+        .form-section { border-bottom: 1px solid #eee; padding-bottom: 25px; margin-bottom: 25px; }
+        input[type="text"] { width: 100%; padding: 12px 15px; border: 1px solid #d2d2d7; border-radius: 10px; font-size: 16px; outline: none; transition: 0.2s; box-sizing: border-box; }
+        input[type="text"]:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0,122,255,0.1); }
+        
+        .options { margin: 20px 0; display: flex; flex-direction: column; gap: 10px; }
+        .option-label { display: flex; align-items: center; padding: 15px; border: 1px solid #e5e5e5; border-radius: 12px; cursor: pointer; transition: 0.2s; }
+        .option-label:hover { background: #fafafa; }
+        .option-label input { margin-right: 15px; transform: scale(1.2); }
+        
+        button { width: 100%; padding: 16px; background: var(--primary); color: white; border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; transition: 0.3s; }
+        button:active { transform: scale(0.98); opacity: 0.9; }
+        button:disabled { background: #a2a2a7; cursor: not-allowed; }
+
+        /* 统计区域样式 */
+        .stats-card { background: #f9f9fb; padding: 20px; border-radius: 15px; }
+        .stat-header { font-weight: 600; margin-bottom: 15px; display: flex; justify-content: space-between; }
+        .stat-row { margin-bottom: 15px; }
+        .stat-info { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+        .bar-bg { height: 8px; background: #e5e5e5; border-radius: 4px; overflow: hidden; }
+        .bar-fill { height: 100%; background: var(--success); width: 0%; transition: width 0.8s cubic-bezier(0.1, 0.5, 0.5, 1); }
+        
+        #adminBtn { background: none; color: #86868b; font-size: 12px; margin-top: 20px; padding: 5px; width: auto; font-weight: 400; }
+        #exportBtn { background: #1d1d1f; display: none; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>春秋游意向调研</h2>
+    
+    <div class="form-section">
+        <input type="text" id="userName" placeholder="输入您的姓名">
+        <div class="options">
+            <label class="option-label"><input type="radio" name="city" value="南京"> 南京</label>
+            <label class="option-label"><input type="radio" name="city" value="无锡"> 无锡</label>
+            <label class="option-label"><input type="radio" name="city" value="杭州"> 杭州</label>
+            <label class="option-label"><input type="radio" name="city" value="苏州"> 苏州</label>
+        </div>
+        <button id="submitBtn" onclick="submitVote()">确认提交</button>
+    </div>
+
+    <div class="stats-card">
+        <div class="stat-header">
+            <span>实时结果</span>
+            <span id="totalCount" style="color:var(--primary); font-size: 13px;">总计: 0 票</span>
+        </div>
+        <div id="statBox">
+            </div>
+    </div>
+
+    <center>
+        <button id="adminBtn" onclick="verifyAdmin()">管理员导出</button>
+        <button id="exportBtn" onclick="exportCSV()">下载数据表 (.csv)</button>
+    </center>
+</div>
+
+<script>
+    // 初始化 (请替换为您自己的 AppID/Key 以确保数据持久化)
+    AV.init({
+        appId: "u5pLqXpWn7vK6uY9jL", 
+        appKey: "mK9S0fW1jL7pQ2rB",
+        serverURL: "https://u5plqxpw.lc-cn-n1-shared.com"
+    });
+
+    const VoteObj = AV.Object.extend('SpringTrip');
+
+    // 核心提交函数
+    async function submitVote() {
+        const name = document.getElementById('userName').value.trim();
+        const selected = document.querySelector('input[name="city"]:checked');
+        const btn = document.getElementById('submitBtn');
+
+        if (!name) return alert("请输入姓名");
+        if (!selected) return alert("请选择一个目的地");
+
+        btn.disabled = true;
+        btn.innerText = "提交中...";
+
+        try {
+            // 查询逻辑：确保姓名唯一，以最后一次为准
+            const query = new AV.Query('SpringTrip');
+            query.equalTo('name', name);
+            let targetRecord = await query.first();
+
+            if (!targetRecord) {
+                targetRecord = new VoteObj();
+                targetRecord.set('name', name);
+            }
+            targetRecord.set('choice', selected.value);
+            
+            await targetRecord.save();
+            
+            alert("提交成功！统计结果已更新。");
+            // 关键：成功后立即触发统计刷新
+            await refreshStats();
+            
+        } catch (e) {
+            console.error(e);
+            alert("提交失败，请重试");
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "重新提交选择";
+        }
+    }
+
+    // 统计刷新函数
+    async function refreshStats() {
+        const query = new AV.Query('SpringTrip');
+        query.limit(1000); // 确保获取所有数据
+        const allVotes = await query.find();
+        
+        const total = allVotes.length;
+        document.getElementById('totalCount').innerText = `总计: ${total} 票`;
+
+        const cities = ['南京', '无锡', '杭州', '苏州'];
+        const statBox = document.getElementById('statBox');
+        statBox.innerHTML = ''; // 清空旧数据
+
+        cities.forEach(city => {
+            const count = allVotes.filter(v => v.get('choice') === city).length;
+            const percent = total > 0 ? ((count / total) * 100).toFixed(0) : 0;
+
+            const row = document.createElement('div');
+            row.className = 'stat-row';
+            row.innerHTML = `
+                <div class="stat-info">
+                    <span>${city}</span>
+                    <span>${count} 票 (${percent}%)</span>
+                </div>
+                <div class="bar-bg">
+                    <div class="bar-fill" style="width: ${percent}%"></div>
+                </div>
+            `;
+            statBox.appendChild(row);
+        });
+    }
+
+    // 管理员功能
+    function verifyAdmin() {
+        const pass = prompt("输入管理密钥:");
+        if (pass === "2026") {
+            document.getElementById('exportBtn').style.display = 'block';
+            document.getElementById('adminBtn').style.display = 'none';
+        }
+    }
+
+    async function exportCSV() {
+        const query = new AV.Query('SpringTrip');
+        const results = await query.find();
+        let csv = "\ufeff姓名,选择,提交时间\n";
+        results.forEach(r => {
+            csv += `${r.get('name')},${r.get('choice')},${r.createdAt.toLocaleString()}\n`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `春秋游调研_${new Date().getTime()}.csv`;
+        a.click();
+    }
+
+    // 页面加载时初始刷新一次
+    window.onload = refreshStats;
+</script>
+
+</body>
+</html>
